@@ -15,7 +15,7 @@ __all__ = [
 
 __title__ = "pip-ui-tkinter"
 __version__ = "0.3.0"
-__description__ = "A pip UI tool"
+__description__ = "Tkinter desktop GUI for Python packaging tools with command previews and safety controls"
 __readme__ = "README.md"
 __credits__ = [{"name": "Matthew Martin", "email": "matthewdeanmartin@gmail.com"}]
 __keywords__ = ["pip-ui-tkinter", "pip"]
