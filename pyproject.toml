@@ -105,8 +105,7 @@ dev = [
     # Existing developer tools require the HTTPX 0.x API.
     "dont-be-lazy>=0.1.2",
     "pydoc-fork>=3.0.0",
-    "keepachangelog-manager-fork[fast]>=6.8.0; python_version < '3.15'",
-    "keepachangelog-manager-fork[stdlib]>=6.8.0; python_version >= '3.15'",
+    "keepachangelog-manager-fork>=6.11.1",
 
     "bandit>=1.9.4",
     "black>=26.0.0",
