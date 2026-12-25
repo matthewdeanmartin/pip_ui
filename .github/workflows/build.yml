@@ -16,5 +16,11 @@ jobs:
       - uses: hynek/setup-cached-uv@v2.6.0
       - name: Install dependencies
         run: uv sync --all-extras
+      # pipx refuses the runner's shared /opt/pipx, so give it private folders.
       - name: Run quality gates
-        run: uv run make check-ci
+        env:
+          PIPX_HOME: ${{ runner.temp }}/pipx
+          PIPX_BIN_DIR: ${{ runner.temp }}/pipx-bin
+        run: |
+          export PATH="$PIPX_BIN_DIR:$PATH"
+          uv run make check-ci
