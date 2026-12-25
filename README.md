@@ -87,7 +87,6 @@ To get the optional tools that aren't `pip` itself, install the matching extra (
 - Python 3.11+
 - Tkinter (bundled with python.org installers; on Linux install your distro's `python3-tk` package)
 
-On Python 3.15 for Windows, the full development and `all-tools` dependency sets may require packages without published wheels. Install only the optional tools you need.
 
 ## Links
 
