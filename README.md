@@ -63,14 +63,40 @@ Each tool is a plugin with its own command catalog, run mode, and (where relevan
 
 - The app checks for newer versions of `pip-ui-tkinter` in the background and surfaces an upgrade hint when one's available. Manual checks available from the menu.
 
-## Quick start
+## Installation
 
 ```bash
 pipx install pip-ui-tkinter
 pip-ui
 ```
 
-Useful flags:
+### Run from a git clone, without installing
+
+This needs only Python and tkinter: no pip, no virtual environment and no access to PyPI.
+
+```bash
+git clone https://github.com/matthewdeanmartin/pip_ui.git
+cd pip_ui
+python -m pip_ui
+```
+
+No git? Use **Code > Download ZIP** on GitHub, unzip it, and run the last command in that folder.
+
+The app itself needs no packages. Running a command needs that tool in the Python you select.
+
+### Optional extras
+
+Extras are never installed unless you name them. Each one installs a tool for pip-ui to drive:
+
+```bash
+pipx install "pip-ui-tkinter[twine]"
+pipx install "pip-ui-tkinter[all-tools]"
+```
+
+The extras are `build`, `virtualenv`, `twine`, `pip-audit`, `hatch`, `flit`, `pipx`, `pypiserver`, `devpi`, `poetry`,
+`pipenv`, `uv` and `deptry`. `all-tools` and `all` both install everything.
+
+## Command-line flags
 
 ```bash
 pip-ui --interpreter /path/to/python   # start with a specific interpreter selected
@@ -79,8 +105,6 @@ pip-ui --safe-mode                     # confirm before destructive commands
 pip-ui --no-history                    # do not record history to disk
 pip-ui --diagnostics                   # print env diagnostics and exit
 ```
-
-To get the optional tools that aren't `pip` itself, install the matching extra (`build`, `virtualenv`, `twine`, `pip-audit`, `hatch`, `flit`, `pipx`, `pypiserver`, `devpi`, `poetry`, `pipenv`, `uv`, `deptry`) or `all-tools` for everything.
 
 ## Requirements
 

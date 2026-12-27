@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python 3.15 support.
 
 ### Changed
+- README explains how to run from a git clone with only the standard library
 - Requires Python 3.11 or newer; Python 3.10 is no longer supported.
 - On Python 3.15, the `devpi`, `poetry` and `all-tools` extras now install without a compiler.
 
