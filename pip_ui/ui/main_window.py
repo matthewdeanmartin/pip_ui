@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import os
 import queue
 import sys
@@ -12,7 +11,7 @@ import tkinter as tk
 import webbrowser
 from datetime import datetime
 from tkinter import filedialog, ttk
-from typing import Any
+from typing import Any, NamedTuple
 
 import tomllib
 
@@ -49,6 +48,14 @@ from pip_ui.ui.requirements_picker import RequirementsPicker
 from pip_ui.ui.tool_switcher import ToolSwitcher
 
 
+class RunContext(NamedTuple):
+    tool: str
+    interpreter: str
+    directory: str
+    command: str
+    argv: tuple[str, ...]
+
+
 class MainWindow(tk.Tk):
     def __init__(self, no_history: bool = False, safe_mode: bool = False, dry_run: bool = False) -> None:
         super().__init__()
@@ -62,6 +69,7 @@ class MainWindow(tk.Tk):
         self.active_plugin: ToolPlugin = default_plugin
         self.history = CommandHistory() if not no_history else None
         self.runner = PipRunner()
+        self._run_revealed = False
         self.output_queue: queue.Queue[tuple[str, str]] = queue.Queue()
         self.done_queue: queue.Queue[int] = queue.Queue()
         self.upgrade_queue: queue.Queue[UpgradeInfo | None] = queue.Queue()
@@ -71,7 +79,6 @@ class MainWindow(tk.Tk):
         self.run_start_time: datetime | None = None
         self.last_run_argv: list[str] = []
         self.last_run_exit: int | None = None
-        self.run_pip_args: list[str] = []
         self.run_label = ""
         self.run_redacted_argv: list[str] = []
         self.run_full_argv: list[str] = []
@@ -79,13 +86,11 @@ class MainWindow(tk.Tk):
         self.manual_update_check_pending = False
         self.pending_self_upgrade = False
 
-        # Per-command output cache: key = (interpreter_path, command_name).
-        # Each value is the OutputPanel.snapshot() dict captured when that
-        # command last finished running. Selecting a command in the tree
-        # restores its snapshot so the user sees stale-but-real output
-        # instead of a blank panel.
-        self.output_cache: dict[tuple[str, str], dict[str, str]] = {}
-        self.current_run_command: str | None = None
+        self.output_cache: dict[RunContext, dict[str, str]] = {}
+        self.running_context: RunContext | None = None
+        self.run_view: RunContext | None = None
+        self.displayed_context: RunContext | None = None
+        self.detected_tools: queue.SimpleQueue[tuple[str, bool]] = queue.SimpleQueue()
         # Commands we'll auto-run on first selection because they're read-only
         # and need no required args. Anything else stays blank until Run.
         self.autorun_on_select: set[str] = {
@@ -138,7 +143,6 @@ class MainWindow(tk.Tk):
         width = self.settings.get("window_width", 1100)
         height = self.settings.get("window_height", 700)
         self.geometry(f"{width}x{height}")
-        self.maximize_on_startup()
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
         ToolSwitcher.configure_styles(self)
@@ -146,30 +150,30 @@ class MainWindow(tk.Tk):
         self.build_tool_switcher()
         self.build_toolbar()
         self.build_upgrade_banner()
-        self.build_main_panels()
         self.build_status_bar()
+        self.build_main_panels()
+        self.workdir_var.trace_add("write", self._directory_changed)
         self.bind_shortcuts()
 
         # Push the initial working directory into the requirements picker.
         self.requirements_picker.set_directory(self.workdir_var.get() or os.getcwd())
 
-        self.after(50, self.poll_queues)
+        self._poll_job = self.after(50, self.poll_queues)
         # Kick off the PyPI version check; the result lands on upgrade_queue.
         check_latest_version(__version__, self.upgrade_queue.put)
-        # Kick off background tool detection; results update the tab row.
+        # Kick off background tool detection; results update the chooser.
+        self._restore_tool = self.settings.get("active_tool", "pip")
         self._start_tool_detection()
-        # Restore the previously active tool (after detection so availability is set).
-        saved_tool = self.settings.get("active_tool", "pip")
-        if saved_tool and saved_tool != "pip":
-            self.after(300, lambda: self.tool_switcher.select(str(saved_tool)))
 
     # -------------------------------------------------------- tool switcher
 
     def build_tool_switcher(self) -> None:
         self.tool_switcher = ToolSwitcher(self, on_switch=self.on_tool_switch)
-        self.tool_switcher.pack(side=tk.TOP, fill=tk.X, padx=2, pady=(2, 0))
+        self.tool_switcher.pack(side=tk.TOP, fill=tk.X)
+        ttk.Button(self.tool_switcher, text="Command help", command=self.toggle_help).pack(side=tk.LEFT, padx=12)
 
     def on_tool_switch(self, plugin: ToolPlugin) -> None:
+        self._restore_tool = None
         self.active_plugin = plugin
         self.settings.set("active_tool", plugin.name)
 
@@ -181,11 +185,11 @@ class MainWindow(tk.Tk):
 
         # Show/hide interpreter row and pipx Python picker.
         if plugin.hide_interpreter_picker:
-            self.interpreter_row.pack_forget()
+            self.interpreter_picker.pack_forget()
             self._show_pipx_picker()
         else:
             self._hide_pipx_picker()
-            self.interpreter_row.pack(side=tk.TOP, fill=tk.X, padx=2, pady=(0, 2), before=self.toolbar2)
+            self.interpreter_picker.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4, before=self.dir_label)
 
         # Rename Dir label for project-scoped tools.
         label_text = "Project Dir:" if plugin.is_project_scoped else "Dir:"
@@ -202,13 +206,13 @@ class MainWindow(tk.Tk):
             self.help_panel.set_project_status(self._detect_project_status(plugin))
             self.help_panel.set_active_plugin(plugin)
 
-        # Clear output cache (different tool = different outputs).
-        self.output_cache.clear()
-        self.output_panel.clear()
+        if self.running_context is None:
+            self.output_panel.clear()
+            self.displayed_context = None
 
     def _start_tool_detection(self) -> None:
         def on_result(name: str, available: bool) -> None:
-            self.after(0, lambda: self.tool_switcher.set_available(name, available))
+            self.detected_tools.put((name, available))
 
         detect_all_tools(self.current_interpreter, on_result=on_result)
 
@@ -228,6 +232,8 @@ class MainWindow(tk.Tk):
 
     def _on_pipx_python_change(self, python_path: str | None) -> None:
         self._pipx_python_path = python_path
+        if self.command_form is not None:
+            self.command_form.update_preview()
 
     def _detect_project_status(self, plugin: ToolPlugin) -> str:
         """Return a 'project: name version' string for project-scoped tools, or empty string."""
@@ -308,6 +314,8 @@ class MainWindow(tk.Tk):
         self.workdir_var = tk.StringVar(value=self.settings.get("last_working_dir") or os.getcwd())
         workdir_entry = ttk.Entry(self.interpreter_row, textvariable=self.workdir_var, width=30)
         workdir_entry.pack(side=tk.LEFT, padx=2)
+        workdir_entry.bind("<Return>", self.apply_workdir)
+        workdir_entry.bind("<FocusOut>", self.apply_workdir)
         ttk.Button(self.interpreter_row, text="Browse...", command=self.browse_workdir).pack(side=tk.LEFT, padx=2)
 
         # Second row: requirements picker + index selector + Global Options button.
@@ -380,11 +388,9 @@ class MainWindow(tk.Tk):
         self.middle_paned.add(self.output_panel, weight=1)
 
         self.help_panel = HelpPanel(self.horizontal_paned)
-        self.horizontal_paned.add(self.help_panel, weight=0)
+        self.command_form.command_preview = self.preview_argv
 
-        # Position sashes after the window has been laid out (and maximized),
-        # so winfo_width() reflects the real screen-sized geometry rather than
-        # the requested 1100px.
+        # Restore the layout after the window manager applies the saved geometry.
         self.after(150, self.apply_initial_sash_positions)
 
         self.refresh_global_options_summary()
@@ -421,6 +427,8 @@ class MainWindow(tk.Tk):
         # Insert before output_panel (index 0 in the paned window).
         self.middle_paned.insert(0, new_panel, weight=1)
         self.command_form = new_panel
+        inner_form = getattr(new_panel, "command_form", new_panel)
+        inner_form.command_preview = self.preview_argv
 
         # Tell the form which executable prefix to show in the command preview.
         interp = self.current_interpreter.path if self.current_interpreter else "python"
@@ -432,23 +440,15 @@ class MainWindow(tk.Tk):
         if hasattr(self.command_form, "set_workdir"):
             self.command_form.set_workdir(self.workdir_var.get() or os.getcwd())
 
-    def maximize_on_startup(self) -> None:
-        """Maximize the window on launch, with cross-platform fallbacks."""
-        try:
-            # Windows + most Linux WMs accept 'zoomed' on the root window state.
-            self.state("zoomed")
+    def toggle_help(self) -> None:
+        """Show or hide the command reference without losing the current form."""
+        if self.help_panel is None:
             return
-        except tk.TclError:
-            pass
-        try:
-            # Generic Tk fallback (e.g. macOS).
-            self.attributes("-zoomed", True)
-            return
-        except tk.TclError:
-            pass
-        # Last resort: size to the screen.
-        with contextlib.suppress(tk.TclError):
-            self.geometry(f"{self.winfo_screenwidth()}x{self.winfo_screenheight()}+0+0")
+        if self.help_panel.winfo_manager():
+            self.horizontal_paned.forget(self.help_panel)
+        else:
+            self.horizontal_paned.add(self.help_panel, weight=1)
+            self.apply_initial_sash_positions()
 
     def apply_initial_sash_positions(self) -> None:
         self.update_idletasks()
@@ -459,7 +459,8 @@ class MainWindow(tk.Tk):
             return
         # Left tree pane: fixed 200px. Right help panel: 30% of total width.
         self.set_sash_position(0, 200)
-        self.set_sash_position(1, int(total * 0.70))
+        if self.help_panel is not None and self.help_panel.winfo_manager():
+            self.set_sash_position(1, int(total * 0.70))
 
     def build_status_bar(self) -> None:
         status_bar = ttk.Frame(self, relief=tk.SUNKEN, borderwidth=1)
@@ -481,6 +482,7 @@ class MainWindow(tk.Tk):
         self.settings.set("show_secrets", reveal)
         if self.command_form is not None:
             self.command_form.apply_show_secrets(reveal)
+            self.command_form.update_preview()
 
     def _update_preview_prefix(self) -> None:
         """Refresh the command-form preview prefix to match current interpreter + plugin."""
@@ -497,15 +499,12 @@ class MainWindow(tk.Tk):
         if info:
             self.status_interpreter_var.set(f"{info.path} ({info.version}, pip {info.pip_version})")
             self.settings.set("last_interpreter", info.path)
-            if self.command_form is not None and self.help_panel is not None and self.command_form.spec is not None:
-                self.help_panel.update_for_command(self.command_form.spec, self.command_form.get_argv(), info)
             # Switching interpreters invalidates everything we cached against
             # the old one. We *don't* eagerly re-run all info commands here —
             # that was the source of the "output panel keeps getting trampled"
             # problem. Instead we lazily run a command when the user clicks
             # it in the tree.
             if prior is not None and prior.path != info.path:
-                self.output_cache.clear()
                 self._start_tool_detection()
             # If a command is already selected, refresh it.
             if hasattr(self, "_update_preview_prefix"):
@@ -527,28 +526,35 @@ class MainWindow(tk.Tk):
         path = filedialog.askdirectory(title="Select Working Directory")
         if path:
             self.workdir_var.set(path)
-            self.status_workdir_var.set(path)
-            self.settings.set("last_working_dir", path)
-            self.requirements_picker.set_directory(path)
-            if self.command_form is not None and hasattr(self.command_form, "set_workdir"):
-                self.command_form.set_workdir(path)
+            self.apply_workdir()
+
+    def apply_workdir(self, _event: tk.Event[tk.Misc] | None = None) -> None:
+        path = self.workdir_var.get()
+        if not os.path.isdir(path):
+            return
+        self.settings.set("last_working_dir", path)
+        self.requirements_picker.set_directory(path)
+        if self.command_form is not None and hasattr(self.command_form, "set_workdir"):
+            self.command_form.set_workdir(path)
+        if self.help_panel is not None:
+            self.help_panel.set_project_status(self._detect_project_status(self.active_plugin))
 
     def on_command_select(self, command_name: str) -> None:
         spec = self.active_plugin.command_specs.get(command_name)
         if spec is None:
             return
-        self.stderr_buffer = []
         if self.command_form and self.help_panel:
             self.command_form.set_command(spec)
-            self.help_panel.update_for_command(spec, self.command_form.get_argv(), self.current_interpreter)
+            self.on_form_change()
         self.show_output_for_command(command_name)
 
     def show_output_for_command(self, command_name: str) -> None:
         """Restore cached output for this command, or trigger a one-time auto-run."""
-        if self.runner.is_running():
+        if self.running_context is not None:
             # Don't disturb an in-flight command's output.
             return
         cache_key = self.cache_key_for(command_name)
+        self.displayed_context = cache_key
         if cache_key in self.output_cache:
             self.output_panel.restore(self.output_cache[cache_key])
             return
@@ -574,15 +580,60 @@ class MainWindow(tk.Tk):
             return
         self.show_output_for_command(self.command_form.spec.name)
 
-    def cache_key_for(self, command_name: str) -> tuple[str, str]:
-        path = self.current_interpreter.path if self.current_interpreter is not None else self.active_plugin.name
-        return (path, command_name)
+    def cache_key_for(self, command_name: str, args: list[str] | None = None) -> RunContext:
+        if args is None:
+            args = self.command_form.get_argv() if self.command_form else []
+        effective = self.effective_args(command_name, args)
+        interpreter = (
+            self.current_interpreter.path if self.current_interpreter else (self._pipx_python_path or "python")
+        )
+        argv = self.runner.build_argv(interpreter, effective, plugin=self.active_plugin)
+        return RunContext(
+            self.active_plugin.name,
+            interpreter,
+            os.path.abspath(self.workdir_var.get() or os.curdir),
+            command_name,
+            tuple(argv),
+        )
+
+    def effective_args(self, command_name: str, args: list[str]) -> list[str]:
+        """Apply target choices that are made outside the command form."""
+        effective = list(args)
+        if (
+            self.active_plugin.name == "pip"
+            and self.active_index_url
+            and command_name in {"install", "download", "wheel", "index_versions"}
+            and not any(arg in ("-i", "--index-url") or arg.startswith("--index-url=") for arg in args)
+        ):
+            effective.extend(["--index-url", self.active_index_url])
+        if (
+            self.active_plugin.name == "pipx"
+            and self._pipx_python_path
+            and command_name in {"pipx_install", "pipx_run"}
+            and not any(arg == "--python" or arg.startswith("--python=") for arg in args)
+        ):
+            effective[1:1] = ["--python", self._pipx_python_path]
+        return effective
+
+    def preview_argv(self, command_name: str, args: list[str]) -> list[str]:
+        argv = list(self.cache_key_for(command_name, args).argv)
+        return argv if self.show_secrets.get() else PipRunner.redact_argv(argv, self.active_plugin.secret_flags)
+
+    def _directory_changed(self, *_: str) -> None:
+        self.status_workdir_var.set(self.workdir_var.get() or os.getcwd())
+        self.on_form_change()
 
     def on_form_change(self) -> None:
         if self.command_form and self.command_form.spec and self.help_panel:
+            spec = self.command_form.spec
+            args = self.command_form.get_argv()
             self.help_panel.update_for_command(
-                self.command_form.spec, self.command_form.get_argv(), self.current_interpreter
+                spec, args, self.current_interpreter, display_argv=self.preview_argv(spec.name, args)
             )
+            key = self.cache_key_for(spec.name, args)
+            if self.running_context is None and self.displayed_context != key:
+                self.output_panel.restore(self.output_cache.get(key, {}))
+                self.displayed_context = key
 
     # ------------------------------------------------------- global options
 
@@ -611,16 +662,15 @@ class MainWindow(tk.Tk):
 
     # -------------------------------------------------------------- runners
 
-    def run_command(self, pip_args: list[str], label: str) -> None:
+    def run_command(self, pip_args: list[str], label: str, *, command: str | None = None) -> None:
         if self.current_interpreter is None and self.active_plugin.name != "pipx":
             error_dialog(self, "No Interpreter", "Please select a Python interpreter first.")
             return
-        if self.runner.is_running():
+        if self.running_context is not None or self.runner.is_running():
             error_dialog(self, "Already Running", "A pip command is already in progress. Cancel it first.")
             return
 
-        command_name = self.command_form.spec.name if self.command_form and self.command_form.spec else ""
-        self.current_run_command = command_name
+        command_name = command or (self.command_form.spec.name if self.command_form and self.command_form.spec else "")
         safety_level = classify_command(command_name)
 
         warnings = collect_argv_warnings(pip_args)
@@ -647,29 +697,16 @@ class MainWindow(tk.Tk):
                 if not confirmed:
                     return
 
-        cwd = self.workdir_var.get() or os.getcwd()
+        context = self.cache_key_for(command_name, pip_args)
+        cwd = context.directory
+        interpreter_path = context.interpreter
         env = self.runtime_env_for(command_name)
-        effective_pip_args = list(pip_args)
-        if (
-            self.active_index_url is not None
-            and "--index-url" not in effective_pip_args
-            and "-i" not in effective_pip_args
-            and command_name in {"install", "download", "wheel", "index_versions"}
-        ):
-            effective_pip_args.extend(["--index-url", self.active_index_url])
-
-        # For pipx, inject --python if the user picked a specific interpreter.
-        pipx_python = getattr(self, "_pipx_python_path", None)
-        if self.active_plugin.name == "pipx" and pipx_python is not None and "--python" not in effective_pip_args:
-            effective_pip_args = ["--python", pipx_python, *effective_pip_args]
-
-        # For pipx we have no interpreter row, so use the system python as a placeholder.
-        interpreter_path = (
-            self.current_interpreter.path
-            if self.current_interpreter is not None
-            else (self._pipx_python_path or "python")
+        full_argv = list(context.argv)
+        self.run_view = (
+            self.cache_key_for(self.command_form.spec.name) if self.command_form and self.command_form.spec else None
         )
-        full_argv = self.runner.build_argv(interpreter_path, effective_pip_args, plugin=self.active_plugin)
+        self.running_context = context
+        self._run_revealed = self.show_secrets.get()
 
         self.output_panel.clear()
         self.stderr_buffer = []
@@ -704,7 +741,7 @@ class MainWindow(tk.Tk):
 
         self.output_panel.set_running(True)
         self.runner.run(
-            full_argv,
+            display_argv if self.dry_run else full_argv,
             cwd,
             enqueue_stdout,
             enqueue_stderr,
@@ -714,7 +751,6 @@ class MainWindow(tk.Tk):
             dry_run=self.dry_run,
         )
 
-        self.run_pip_args = effective_pip_args
         self.run_label = label
         self.run_redacted_argv = redacted_argv
         self.run_full_argv = full_argv
@@ -774,20 +810,21 @@ class MainWindow(tk.Tk):
         if self.current_interpreter is None:
             error_dialog(self, "No Interpreter", "Select a Python interpreter first.")
             return
-        if self.runner.is_running():
+        if self.running_context is not None or self.runner.is_running():
             error_dialog(self, "Busy", "Cancel the running command first.")
             return
         confirmed = confirm_dialog(
             self,
             "Upgrade pip-ui",
-            "This will run `pip install --upgrade pip_ui` using the selected interpreter.\n\n"
+            "This will run `pip install --upgrade pip-ui-tkinter` using the selected interpreter.\n\n"
             "If pip-ui is installed in the *same* interpreter as the GUI you are running, "
             "you'll need to restart the application after the upgrade. Continue?",
         )
         if not confirmed:
             return
-        self.pending_self_upgrade = True
-        self.run_command(["install", "--upgrade", "pip_ui"], "Upgrade pip-ui")
+        self.tool_switcher.select("pip")
+        self.run_command(["install", "--upgrade", "pip-ui-tkinter"], "Upgrade pip-ui", command="install")
+        self.pending_self_upgrade = self.running_context is not None
 
     def handle_upgrade_result(self, info: UpgradeInfo | None) -> None:
         # Network failure path: always tell the user when they manually asked.
@@ -836,6 +873,29 @@ class MainWindow(tk.Tk):
     # ------------------------------------------------------------- polling
 
     def poll_queues(self) -> None:
+        while not self.detected_tools.empty():
+            name, available = self.detected_tools.get_nowait()
+            self.tool_switcher.set_available(name, available)
+            if available and name != "pip" and name == self._restore_tool:
+                self.tool_switcher.select(name)
+        self._drain_output()
+
+        try:
+            exit_code = self.done_queue.get_nowait()
+            self._drain_output()
+            self.on_run_done(exit_code)
+        except queue.Empty:
+            pass
+
+        try:
+            upgrade = self.upgrade_queue.get_nowait()
+            self.handle_upgrade_result(upgrade)
+        except queue.Empty:
+            pass
+
+        self._poll_job = self.after(50, self.poll_queues)
+
+    def _drain_output(self) -> None:
         try:
             while True:
                 kind, line = self.output_queue.get_nowait()
@@ -847,21 +907,10 @@ class MainWindow(tk.Tk):
         except queue.Empty:
             pass
 
-        try:
-            exit_code = self.done_queue.get_nowait()
-            self.on_run_done(exit_code)
-        except queue.Empty:
-            pass
-
-        try:
-            upgrade = self.upgrade_queue.get_nowait()
-            self.handle_upgrade_result(upgrade)
-        except queue.Empty:
-            pass
-
-        self.after(50, self.poll_queues)
-
     def on_run_done(self, exit_code: int) -> None:
+        context = self.running_context
+        if context is None:
+            return
         end_time = datetime.now()
         start_time = self.run_start_time or end_time
         duration = (end_time - start_time).total_seconds()
@@ -890,22 +939,24 @@ class MainWindow(tk.Tk):
 
         self.output_panel.set_running(False)
 
-        # Cache the output for this command so re-selecting it shows what we
-        # ran last time instead of a blank panel. Key uses the *current* run,
-        # not whatever the form is showing now (the user may have already
-        # clicked another command in the tree).
-        finished_command = self.current_run_command
-        if finished_command is not None:
-            cache_path = (
-                self.current_interpreter.path if self.current_interpreter is not None else self.active_plugin.name
-            )
-            key = (cache_path, finished_command)
-            self.output_cache[key] = self.output_panel.snapshot()
-        self.current_run_command = None
+        snapshot = self.output_panel.snapshot()
+        # Keep at most 16 modest snapshots in RAM. Large runs remain visible until navigation.
+        self.output_cache.pop(context, None)
+        if sum(map(len, snapshot.values())) <= 256 * 1024 and not self._run_revealed:
+            self.output_cache[context] = snapshot
+            if len(self.output_cache) > 16:
+                del self.output_cache[next(iter(self.output_cache))]
+        self.running_context = None
+        self.displayed_context = context
+        finished_command = context.command
+        same_tool = self.active_plugin.name == context.tool
 
         # Notify custom panels about run completion.
         if (
-            finished_command is not None
+            same_tool
+            and os.path.abspath(self.workdir_var.get() or os.curdir) == context.directory
+            and (self.current_interpreter.path if self.current_interpreter else (self._pipx_python_path or "python"))
+            == context.interpreter
             and self.command_form is not None
             and hasattr(self.command_form, "notify_run_done")
         ):
@@ -917,7 +968,7 @@ class MainWindow(tk.Tk):
             if fmt_idx + 1 < len(self.last_run_argv) and self.last_run_argv[fmt_idx + 1] == "json":
                 self._try_show_audit_result()
 
-        if self.history is not None and self.current_interpreter is not None:
+        if self.history is not None:
             redacted = getattr(self, "run_redacted_argv", [])
             label = getattr(self, "run_label", "")
             runner = PipRunner()
@@ -928,10 +979,16 @@ class MainWindow(tk.Tk):
                 command_redacted=runner.format_command(redacted),
                 exit_code=exit_code,
                 duration=duration,
-                interpreter_path=self.current_interpreter.path,
-                working_directory=self.workdir_var.get() or os.getcwd(),
+                interpreter_path=context.interpreter,
+                working_directory=context.directory,
             )
             self.history.add(entry)
+
+        if self.command_form and self.command_form.spec:
+            if self.cache_key_for(self.command_form.spec.name) != self.run_view:
+                self.on_form_change()
+        elif not same_tool:
+            self.output_panel.clear()
 
         if self.pending_self_upgrade:
             self.pending_self_upgrade = False
@@ -1052,6 +1109,7 @@ class MainWindow(tk.Tk):
             self.command_form.copy_command()
 
     def on_close(self) -> None:
+        self.after_cancel(self._poll_job)
         self.settings.set("window_width", self.winfo_width())
         self.settings.set("window_height", self.winfo_height())
         self.destroy()

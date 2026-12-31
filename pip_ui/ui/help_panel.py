@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import queue
 import shutil
 import subprocess  # nosec B404
 import threading
@@ -134,10 +135,15 @@ class HelpPanel(ttk.Frame):
         self.spec: CommandSpec | None = None
         self.interpreter_info: InterpreterInfo | None = None
         self.help_cache: dict[tuple[str, str], str] = {}
+        self._help_poll: str | None = None
+        self._pending: set[tuple[str, str]] = set()
+        self._results: queue.SimpleQueue[tuple[tuple[str, str], str]] = queue.SimpleQueue()
+        self._selected_help: tuple[str, str] | None = None
         self._base_url: str = "https://pip.pypa.io/en/stable/"
         self._project_status: str = ""
         # run_via and executable from the active ToolPlugin, set by set_active_plugin()
         self._help_run_via: str = "python_module"
+        self._secret_flags: list[str] = []
         self._help_module: str = "pip"
         self._help_executable: str = "pip"
         self.build_ui()
@@ -181,6 +187,7 @@ class HelpPanel(ttk.Frame):
     def set_active_plugin(self, plugin: Any) -> None:
         """Tell the panel which tool is active so Command Help fetches from the right source."""
         self._help_run_via = getattr(plugin, "run_via", "python_module")
+        self._secret_flags = getattr(plugin, "secret_flags", [])
         self._help_module = getattr(plugin, "module", "pip")
         self._help_executable = getattr(plugin, "executable", "pip")
 
@@ -189,6 +196,8 @@ class HelpPanel(ttk.Frame):
         spec: CommandSpec,
         argv: list[str],
         interpreter_info: InterpreterInfo | None = None,
+        *,
+        display_argv: list[str] | None = None,
     ) -> None:
         self.spec = spec
         self.interpreter_info = interpreter_info
@@ -206,14 +215,18 @@ class HelpPanel(ttk.Frame):
 
         runner = PipRunner()
         python = interpreter_info.path if interpreter_info else "python"
-        full_argv = runner.build_argv(python, argv)
+        full_argv = (
+            display_argv
+            if display_argv is not None
+            else runner.redact_argv(runner.build_argv(python, argv), self._secret_flags)
+        )
         shell_cmd = runner.format_command(full_argv)
-        redacted_argv = runner.redact_argv(full_argv)
+        redacted_argv = runner.redact_argv(full_argv, self._secret_flags)
         redacted_cmd = runner.format_command(redacted_argv)
         body = (
-            f"Shell command:\n{shell_cmd}\n\n"
+            f"Bash command:\n{shell_cmd}\n\n"
             f"Redacted (shown in logs):\n{redacted_cmd}\n\n"
-            f"Argv JSON:\n{json.dumps(argv, indent=2)}"
+            f"Argv JSON:\n{json.dumps(full_argv, indent=2)}"
         )
         self.set_text(self.command_text, body)
 
@@ -256,6 +269,7 @@ class HelpPanel(ttk.Frame):
         self.set_text(self.troubleshooting_text, trouble)
 
     def populate_command_help(self, spec: CommandSpec, interpreter_info: InterpreterInfo | None) -> None:
+        self._selected_help = None
         run_via = self._help_run_via
 
         # For python_module tools we need an interpreter; for global_cli we do not.
@@ -265,6 +279,7 @@ class HelpPanel(ttk.Frame):
 
         cache_ctx = interpreter_info.path if interpreter_info else self._help_executable
         key = (cache_ctx, spec.name)
+        self._selected_help = key
         cached = self.help_cache.get(key)
         if cached is not None:
             self.set_text(self.command_help_text, cached)
@@ -272,6 +287,11 @@ class HelpPanel(ttk.Frame):
 
         self.set_text(self.command_help_text, "Loading help...")
 
+        if key in self._pending:
+            return
+        if not self._pending:
+            self._help_poll = self.after(50, self._drain_help)
+        self._pending.add(key)
         # Build the argv for fetching help.
         # pip uses its own `pip help <sub>` form; other tools use `<cmd> --help`.
         if run_via == "python_module" and self._help_module == "pip":
@@ -305,15 +325,26 @@ class HelpPanel(ttk.Frame):
                 output = output.strip() or "(no output)"
             except (OSError, subprocess.SubprocessError) as exc:
                 output = f"Error fetching help: {exc}"
-            self.help_cache[key] = output
-            self.after(0, lambda: self.render_command_help(key, output))
+            self._results.put((key, output))
 
         threading.Thread(target=worker, daemon=True, name="pip-ui-help").start()
 
-    def render_command_help(self, key: tuple[str, str], output: str) -> None:
-        # Only render if the user is still looking at the same spec/interpreter.
-        if self.spec is None or self.interpreter_info is None:
-            return
-        if (self.interpreter_info.path, self.spec.name) != key:
-            return
-        self.set_text(self.command_help_text, output)
+    def _drain_help(self) -> None:
+        """Receive completed help on the Tk thread while the panel exists."""
+        self._help_poll = None
+        while not self._results.empty():
+            key, output = self._results.get_nowait()
+            self._pending.discard(key)
+            if len(output) <= 64 * 1024:
+                self.help_cache[key] = output
+                if len(self.help_cache) > 32:
+                    del self.help_cache[next(iter(self.help_cache))]
+            if self._selected_help == key:
+                self.set_text(self.command_help_text, output)
+        if self._pending:
+            self._help_poll = self.after(50, self._drain_help)
+
+    def destroy(self) -> None:
+        if self._help_poll is not None:
+            self.after_cancel(self._help_poll)
+        super().destroy()

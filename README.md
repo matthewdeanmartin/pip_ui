@@ -2,6 +2,12 @@
 
 A Tkinter desktop GUI that puts a friendly face on Python's most-used packaging tools. Instead of remembering flags across `pip`, `pipx`, `build`, `twine`, `virtualenv`, `pip-audit`, `hatch`, `flit`, `pypi-server`, `devpi`, `poetry`, `pipenv`, `uv`, and `deptry`, you click through them in a single window — with discoverable forms, live output, and guardrails on the destructive bits.
 
+![Packaging workspace showing a local project's Python interpreter, the pip list command preview, and the installed packages returned by that command.](https://raw.githubusercontent.com/matthewdeanmartin/pip_ui/main/docs/images/packaging-workspace.png)
+
+Choose a packaging tool from the **Tool** dropdown and select a command on the left.
+The preview includes the selected interpreter and applicable index or pipx Python override.
+**More** contains presets, the full argument list and **Copy as Python**. Open **Command help** for the reference pane.
+
 ## Why pip-ui-tkinter
 
 - **One window, fourteen tools.** Switch between `pip`, `pipx`, `build`, `twine`, `virtualenv`, `pip-audit`, `hatch`, `flit`, `pypi-server`, `devpi`, `poetry`, `pipenv`, `uv`, and `deptry` from a single tool switcher. No need to context-switch between docs, terminals, and tutorials.
@@ -46,11 +52,13 @@ Each tool is a plugin with its own command catalog, run mode, and (where relevan
 - Per-command global options dialog (proxy, index URL, trusted hosts, etc.) so you don't repeat yourself.
 - Requirements-file picker, index selector, and certificate tester live alongside the form.
 
+The command preview and Copy Command use Bash quoting, including in Git Bash on Windows. More → Copy as Python gives you the same argument list as runnable Python.
+
 ### Live output and history
 
 - Stdout/stderr stream into an output panel as the command runs — no waiting for completion to see what happened.
-- Per-command output cache: re-selecting a command restores its last output instead of a blank panel.
-- Command history records every run (argv, exit code, duration). Disable with `--no-history` if you prefer not to write it to disk.
+- Results and command help are cached in memory and disappear when the window closes. Up to 16 recent result snapshots of at most 256 Ki characters each can be restored for the same tool, interpreter, project and command arguments. Larger output stays in the current view and can be saved explicitly. The PyPI update check discards the response after reading the latest version.
+- Command history saves the redacted invocation, working directory, exit code and duration under `~/.pip_ui/history.jsonl`. Use `--no-history` to disable it. Settings and named presets also live under `~/.pip_ui`. Each packaging tool manages its own download cache.
 - Common pip errors are intercepted and translated to a plain-language explanation.
 
 ### Safety and secrets

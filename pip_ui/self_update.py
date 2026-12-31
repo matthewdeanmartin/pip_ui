@@ -14,7 +14,7 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 
-PYPI_URL = "https://pypi.org/pypi/pip_ui/json"
+PYPI_URL = "https://pypi.org/pypi/pip-ui-tkinter/json"
 USER_AGENT = "pip-ui-self-update/1.0"
 
 

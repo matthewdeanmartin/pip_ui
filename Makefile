@@ -227,18 +227,20 @@ smoke:
 	@$(UV) run bash scripts/basic_checks.sh
 
 test:
-	@$(UV) run pytest -q \
+	@$(UV) run pytest -q -m "not integration" --cov-fail-under=80 \
 		--cov=$(PACKAGE) \
 		--cov-report=html \
 		--junitxml=junit.xml \
 		--timeout=60
+	@$(UV) run pytest -q -m integration --timeout=60 --junitxml=junit-integration.xml
 
 test-ci:
-	@$(UV) run pytest -q -n auto --dist=loadfile \
+	@$(UV) run pytest -q -m "not integration" --cov-fail-under=80 -n auto --dist=loadfile \
 		--cov=$(PACKAGE) \
 		--cov-report=xml \
 		--junitxml=junit.xml \
 		--timeout=60
+	@$(UV) run pytest -q -m integration --timeout=60 --junitxml=junit-integration.xml
 
 tox:
 	@$(UV) run tox

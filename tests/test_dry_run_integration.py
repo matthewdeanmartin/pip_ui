@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from pip_ui.ui.main_window import MainWindow
 
 
-# @pytest.mark.skipif(sys.platform == "win32", reason="Tkinter tests can be flaky on CI windows")
+@pytest.mark.integration
 def test_main_window_dry_run_execution(monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify that MainWindow in dry_run mode 'executes' a command by printing it."""
     pytest.importorskip("tkinter")
@@ -23,11 +25,11 @@ def test_main_window_dry_run_execution(monkeypatch: pytest.MonkeyPatch) -> None:
     # Select a command (e.g., 'list')
     app.command_tree.on_select("list")
 
-    # Wait for auto-run if applicable or manually trigger
-    app.run_command(["list"], "List Packages")
-
-    # Poll queues to process output
-    app.poll_queues()
+    # List autoruns on selection. Let the regular Tk poll finish its single run.
+    deadline = time.monotonic() + 5
+    while app.running_context is not None and time.monotonic() < deadline:
+        app.update()
+        time.sleep(0.01)
 
     output = app.output_panel.get_stdout_text()
     assert "Dry run:" in output

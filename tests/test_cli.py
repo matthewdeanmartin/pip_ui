@@ -86,7 +86,7 @@ def test_main_runs_diagnostics_without_launching_ui(monkeypatch: pytest.MonkeyPa
 def test_main_with_dry_run(monkeypatch: pytest.MonkeyPatch) -> None:
     """CLI should pass dry_run=True to MainWindow."""
     pytest.importorskip("tkinter")
-    from pip_ui.ui.main_window import MainWindow
+    from pip_ui.ui.main_window import MainWindow  # pylint: disable=import-outside-toplevel
 
     init_calls = []
 

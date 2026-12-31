@@ -15,6 +15,7 @@ from typing import Any, cast
 
 from pip_ui.forms import GLOBAL_OPTIONS
 from pip_ui.models import ArgSpec
+from pip_ui.runner import PipRunner
 
 
 class GlobalOptionsDialog(tk.Toplevel):
@@ -159,7 +160,7 @@ def summarize_globals(values: dict[str, Any]) -> list[str]:
             continue
         if str(v) == ("" if arg.default is None else str(arg.default)):
             continue
-        text = str(v)
+        text = PipRunner.redact_argv([str(v)])[0]
         if len(text) > 30:
             text = text[:27] + "..."
         chips.append(f"{arg.label}={text}")

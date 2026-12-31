@@ -28,14 +28,17 @@ class OutputPanel(ttk.Frame):
         toolbar = ttk.Frame(self)
         toolbar.pack(side=tk.TOP, fill=tk.X, padx=4, pady=2)
 
-        ttk.Button(toolbar, text="Copy All", command=self.copy_all).pack(side=tk.LEFT, padx=2)
-        ttk.Button(toolbar, text="Save...", command=self.save_output).pack(side=tk.LEFT, padx=2)
-        ttk.Button(toolbar, text="Clear", command=self.clear).pack(side=tk.LEFT, padx=2)
+        ttk.Label(toolbar, text="Output", font=("TkDefaultFont", 11, "bold")).pack(side=tk.LEFT, padx=(0, 8))
+        actions = ttk.Menubutton(toolbar, text="Output actions ▾")
+        menu = tk.Menu(actions, tearoff=False)
+        menu.add_command(label="Copy all", command=self.copy_all)
+        menu.add_command(label="Save output…", command=self.save_output)
+        menu.add_command(label="Clear output", command=self.clear)
+        actions.configure(menu=menu)
+        actions.pack(side=tk.LEFT)
 
         self.cancel_btn = ttk.Button(toolbar, text="Cancel", command=self.request_cancel, state=tk.DISABLED)
-        self.cancel_btn.pack(side=tk.LEFT, padx=2)
         self.kill_btn = ttk.Button(toolbar, text="Force Kill", command=self.request_kill, state=tk.DISABLED)
-        self.kill_btn.pack(side=tk.LEFT, padx=2)
 
         ttk.Label(toolbar, text="Search:").pack(side=tk.LEFT, padx=(8, 2))
         self.search_var = tk.StringVar()
@@ -109,9 +112,13 @@ class OutputPanel(ttk.Frame):
     def set_running(self, running: bool) -> None:
         self.running = running
         if running:
+            self.cancel_btn.pack(side=tk.LEFT, padx=2)
+            self.kill_btn.pack(side=tk.LEFT, padx=2)
             self.cancel_btn.config(state=tk.NORMAL)
             self.kill_btn.config(state=tk.NORMAL)
         else:
+            self.cancel_btn.pack_forget()
+            self.kill_btn.pack_forget()
             self.cancel_btn.config(state=tk.DISABLED)
             self.kill_btn.config(state=tk.DISABLED)
 

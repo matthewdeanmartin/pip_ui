@@ -6,9 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- Restore command results for the same tool, interpreter, working directory and arguments within a session.
 - Python 3.15 support.
 
 ### Changed
+- Choose packaging tools from one selector. Preview, Copy and Run now use the same arguments, including index and interpreter overrides.
 - README explains how to run from a git clone with only the standard library
 - Requires Python 3.11 or newer; Python 3.10 is no longer supported.
 - On Python 3.15, the `devpi`, `poetry` and `all-tools` extras now install without a compiler.

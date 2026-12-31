@@ -383,8 +383,10 @@ def test_pipx_uninstall_argv_structure():
 
 @pytest.mark.integration
 @pytest.mark.slow
-def test_pipx_install_and_uninstall_test_package():
+def test_pipx_install_and_uninstall_test_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """pipx: install then uninstall a lightweight CLI package."""
+    for variable, folder in (("PIPX_HOME", "home"), ("PIPX_BIN_DIR", "bin"), ("PIPX_MAN_DIR", "man")):
+        monkeypatch.setenv(variable, str(tmp_path / folder))
     # Install
     install_values = default_values("pipx", "pipx_install")
     install_values["package"] = PIPX_TEST_PACKAGE

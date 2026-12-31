@@ -37,6 +37,6 @@ def test_redact_argv_multiple_credentials():
 
 def test_format_command_empty_argv():
     runner = PipRunner()
-    # An empty token must be quoted (becomes "")
+    # Preserve the empty argument when pasted into Bash.
     out = runner.format_command(["python", ""])
-    assert '""' in out
+    assert out == "python ''"

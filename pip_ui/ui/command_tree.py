@@ -28,8 +28,8 @@ class CommandTree(ttk.Frame):
         ttk.Label(search_frame, text="Search:").pack(side=tk.LEFT)
         self.search_var = tk.StringVar()
         self.search_var.trace_add("write", lambda *a: self.filter_commands())
-        search_entry = ttk.Entry(search_frame, textvariable=self.search_var)
-        search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
+        self.search_entry = ttk.Entry(search_frame, textvariable=self.search_var)
+        self.search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
 
         scrollbar = ttk.Scrollbar(self)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
@@ -102,3 +102,4 @@ class CommandTree(ttk.Frame):
 
     def focus_search(self) -> None:
         self.search_var.set("")
+        self.search_entry.focus_set()

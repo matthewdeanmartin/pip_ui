@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import subprocess
 import threading
 from typing import Any
@@ -57,7 +58,7 @@ def test_format_command_quotes_spaces() -> None:
     runner = PipRunner()
     argv = ["python", "-m", "pip", "install", "some package"]
     result = runner.format_command(argv)
-    assert '"some package"' in result
+    assert shlex.split(result) == argv
 
 
 def test_cancel_no_process() -> None:

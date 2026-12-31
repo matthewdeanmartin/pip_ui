@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import subprocess  # nosec B404
 import threading
@@ -15,7 +16,7 @@ from pip_ui.encoding import utf8_subprocess_kwargs
 if TYPE_CHECKING:
     from pip_ui.tools import ToolPlugin
 
-CRED_RE = re.compile(r"(://)[^:@/\s]+:[^@/\s]+@")
+CRED_RE = re.compile(r"(://)[^/@\s]+@")
 
 
 class PipRunner:
@@ -62,13 +63,8 @@ class PipRunner:
         return [*self.build_prefix(python_path, plugin), *pip_args]
 
     def format_command(self, argv: list[str]) -> str:
-        parts = []
-        for arg in argv:
-            if " " in arg or not arg:
-                parts.append(f'"{arg}"')
-            else:
-                parts.append(arg)
-        return " ".join(parts)
+        """Render argv for Bash, including Git Bash on Windows."""
+        return shlex.join(argv)
 
     @staticmethod
     def redact_argv(argv: list[str], secret_flags: list[str] | None = None) -> list[str]:
@@ -82,6 +78,8 @@ class PipRunner:
                     redact_next = False
                 elif arg in secret_flags:
                     redact_next = True
+                elif "=" in arg and arg.split("=", 1)[0] in secret_flags:
+                    result[i] = arg.split("=", 1)[0] + "=<redacted>"
         return result
 
     def is_running(self) -> bool:

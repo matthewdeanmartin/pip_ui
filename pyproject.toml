@@ -105,6 +105,9 @@ dev = [
     # tests/test_integration_e2e.py runs `python -m build --sdist` then `twine check`;
     # twine 7 is the first to read Metadata-Version 2.5 (hatchling's current output)
     "build>=1.0",
+    # Desktop integration tests run Hatch and build local test artifacts without isolation.
+    "hatch>=1.0",
+    "hatchling>=1.27.0",
     "twine>=7",
     # Existing developer tools require the HTTPX 0.x API.
     "dont-be-lazy>=0.1.2",

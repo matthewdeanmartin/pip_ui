@@ -1,4 +1,4 @@
-"""Tool tab row widget — displayed above the interpreter picker."""
+"""Tool chooser displayed above the interpreter picker."""
 
 from __future__ import annotations
 
@@ -12,11 +12,7 @@ from pip_ui.ui.dialogs import info_dialog
 
 
 class ToolSwitcher(ttk.Frame):
-    """A row of toggle buttons, one per registered tool plugin.
-
-    Available tools are active; unavailable ones are greyed out and show an
-    install hint when clicked.
-    """
+    """Choose a packaging tool or show its installation hint."""
 
     def __init__(
         self,
@@ -26,34 +22,25 @@ class ToolSwitcher(ttk.Frame):
     ) -> None:
         super().__init__(parent, **kwargs)
         self.on_switch = on_switch
-        self._buttons: dict[str, ttk.Button] = {}
-        self._available: dict[str, bool] = {}
-        self._active_name: str = "pip"
-        self._build()
-
-    def _build(self) -> None:
-        ttk.Label(self, text="Tool:").pack(side=tk.LEFT, padx=(4, 2))
-        for plugin in get_registry():
-            btn = ttk.Button(
-                self,
-                text=plugin.label,
-                command=self._make_click_handler(plugin),
-                width=len(plugin.label) + 2,
-            )
-            btn.pack(side=tk.LEFT, padx=1, pady=1)
-            self._buttons[plugin.name] = btn
-            # Start all non-pip tools as unavailable until detection completes.
-            self._available[plugin.name] = plugin.name == "pip"
+        self.plugins = tuple(get_registry())
+        self._available = {p.name: p.name == "pip" for p in self.plugins}
+        self._active_name = "pip"
+        self.configure(style="Workspace.TFrame", padding=(14, 8))
+        ttk.Label(self, text="Packaging workspace", style="Workspace.TLabel").pack(side=tk.LEFT)
+        self.picker = ttk.Combobox(self, state="readonly", width=24)
+        self.picker.pack(side=tk.RIGHT)
+        ttk.Label(self, text="Tool", style="WorkspaceField.TLabel").pack(side=tk.RIGHT, padx=(12, 6))
+        self.picker.bind("<<ComboboxSelected>>", self._choose)
         self._refresh_states()
 
-    def _make_click_handler(self, plugin: ToolPlugin) -> Callable[[], None]:
-        def on_click() -> None:
-            self._on_click(plugin)
-
-        return on_click
+    def _choose(self, _event: tk.Event) -> None:
+        index = self.picker.current()
+        if index >= 0:
+            self._on_click(self.plugins[index])
 
     def _on_click(self, plugin: ToolPlugin) -> None:
         if not self._available.get(plugin.name, False):
+            self._refresh_states()
             extra = plugin.extra or plugin.name
             info_dialog(
                 self,
@@ -81,19 +68,26 @@ class ToolSwitcher(ttk.Frame):
             self.on_switch(plugin)
 
     def _refresh_states(self) -> None:
-        for name, btn in self._buttons.items():
-            available = self._available.get(name, False)
-            is_active = name == self._active_name
-            if is_active:
-                btn.config(style="Active.TButton")
-            elif available:
-                btn.config(style="TButton")
-            else:
-                btn.config(style="Disabled.TButton")
+        self.picker.configure(
+            values=[p.label if self._available[p.name] else f"{p.label} (unavailable)" for p in self.plugins]
+        )
+        self.picker.current(next(i for i, p in enumerate(self.plugins) if p.name == self._active_name))
 
     @staticmethod
     def configure_styles(root: tk.Tk) -> None:
-        """Register the Active and Disabled button styles once on the root window."""
+        """Set the desktop workspace colors and control spacing."""
         style = ttk.Style(root)
-        style.configure("Active.TButton", relief="sunken", foreground="black")
-        style.configure("Disabled.TButton", foreground="#999999")
+        style.theme_use("clam")
+        style.configure(".", background="#f2f4f8", foreground="#23324a")
+        style.configure("Workspace.TFrame", background="#222d48")
+        style.configure("Workspace.TLabel", background="#222d48", foreground="white", font=("Segoe UI", 15, "bold"))
+        style.configure("WorkspaceField.TLabel", background="#222d48", foreground="#d5dfef")
+        style.configure("TButton", padding=(8, 4), background="white", relief="flat", bordercolor="#c2cad8")
+        style.configure("Run.TButton", background="#364f93", foreground="white")
+        style.map(
+            "Run.TButton",
+            background=[("active", "#253f83"), ("disabled", "#dae0ec")],
+            foreground=[("disabled", "#495871")],
+        )
+        style.configure("Treeview", rowheight=25, fieldbackground="white", background="white")
+        style.map("Treeview", background=[("selected", "#365994")], foreground=[("selected", "white")])

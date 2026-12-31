@@ -100,12 +100,14 @@ def test_tool_switcher_clicking_unavailable_tool_shows_install_hint(
     on_switch = MagicMock()
     switcher = tool_switcher_module.ToolSwitcher(root, on_switch=on_switch)
     try:
-        switcher._buttons["build"].invoke()
+        switcher.picker.current(1)
+        switcher.picker.event_generate("<<ComboboxSelected>>")
 
         info_dialog.assert_called_once()
         assert "pip install pip-ui-tkinter[build]" in info_dialog.call_args.args[2]
         on_switch.assert_not_called()
-        assert switcher._buttons["build"].cget("style") == "Disabled.TButton"
+        assert switcher.picker.get() == "Pip"
+        assert "Build (unavailable)" in switcher.picker.cget("values")
     finally:
         switcher.destroy()
 
@@ -130,14 +132,13 @@ def test_tool_switcher_selects_available_tool_and_configures_styles(
     switcher = tool_switcher_module.ToolSwitcher(root, on_switch=on_switch)
     try:
         tool_switcher_module.ToolSwitcher.configure_styles(root)
-        assert ttk.Style(root).lookup("Active.TButton", "foreground") == "black"
+        assert ttk.Style(root).lookup("Workspace.TLabel", "foreground") == "white"
 
         switcher.set_available("build", True)
         switcher.select("build")
 
         assert on_switch.call_args.args == (build_plugin,)
-        assert switcher._buttons["build"].cget("style") == "Active.TButton"
-        assert switcher._buttons["pip"].cget("style") == "TButton"
+        assert switcher.picker.get() == "Build"
     finally:
         switcher.destroy()
 

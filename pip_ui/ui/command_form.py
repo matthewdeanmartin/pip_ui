@@ -130,10 +130,12 @@ class CommandForm(ttk.Frame):
         self.on_open_global_options = on_open_global_options
         self.global_requirements_provider = global_requirements_provider or (lambda: None)
         self.show_global_options = show_global_options
+        self.command_preview: Callable[[str, list[str]], list[str]] | None = None
         self._preview_prefix: list[str] = ["python", "-m", "pip"]
         self.spec: CommandSpec | None = None
         self.field_widgets: list[FieldWidget] = []
         self.raw_extra_var = tk.StringVar(value="")
+        self.raw_extra_var.trace_add("write", lambda *a: self.update_preview())
         self.presets = PresetStore()
         self.build_ui()
 
@@ -153,40 +155,38 @@ class CommandForm(ttk.Frame):
         # buttons clipped off the bottom of the pane.
         btn_frame = ttk.Frame(self)
         btn_frame.pack(side=tk.BOTTOM, fill=tk.X, padx=8, pady=4)
-        self.run_btn = ttk.Button(btn_frame, text="Run (Ctrl+R)", command=self.do_run, state=tk.DISABLED)
+        self.run_btn = ttk.Button(
+            btn_frame, text="Run (Ctrl+R)", style="Run.TButton", command=self.do_run, state=tk.DISABLED
+        )
         self.run_btn.pack(side=tk.LEFT, padx=2)
         ttk.Button(btn_frame, text="Copy Command", command=self.copy_command).pack(side=tk.LEFT, padx=2)
-        ttk.Button(btn_frame, text="Copy as Python", command=self.copy_as_python).pack(side=tk.LEFT, padx=2)
-        ttk.Button(btn_frame, text="Reset Form", command=self.reset).pack(side=tk.LEFT, padx=2)
         self.dry_run_btn = ttk.Button(btn_frame, text="Dry Run", command=self.do_dry_run, state=tk.DISABLED)
         self.dry_run_btn.pack(side=tk.LEFT, padx=2)
-        ttk.Button(btn_frame, text="Save Preset...", command=self.save_preset).pack(side=tk.LEFT, padx=2)
-        ttk.Button(btn_frame, text="Load Preset...", command=self.load_preset).pack(side=tk.LEFT, padx=2)
+        more = ttk.Menubutton(btn_frame, text="More ▾")
+        menu = tk.Menu(more, tearoff=False)
+        menu.add_command(label="Copy as Python", command=self.copy_as_python)
+        menu.add_command(label="Reset form", command=self.reset)
+        menu.add_separator()
+        menu.add_command(label="Save preset…", command=self.save_preset)
+        menu.add_command(label="Load preset…", command=self.load_preset)
+        more.configure(menu=menu)
+        more.pack(side=tk.LEFT, padx=2)
 
-        preview_frame = ttk.LabelFrame(self, text="Command Preview")
+        preview_frame = ttk.LabelFrame(self, text="Command preview (Bash)")
         preview_frame.pack(side=tk.BOTTOM, fill=tk.X, padx=8, pady=4)
         self.preview_shell = tk.Text(preview_frame, height=2, font=MONO_FONT, wrap=tk.WORD, state=tk.DISABLED)
         self.preview_shell.pack(fill=tk.X, padx=4, pady=2)
         self.preview_argv = tk.Text(preview_frame, height=3, font=MONO_FONT, wrap=tk.WORD, state=tk.DISABLED)
-        self.preview_argv.pack(fill=tk.X, padx=4, pady=2)
+
+        def toggle_arguments() -> None:
+            if self.preview_argv.winfo_manager():
+                self.preview_argv.pack_forget()
+            else:
+                self.preview_argv.pack(fill=tk.X, padx=4, pady=2)
+
+        menu.add_checkbutton(label="Show argument list", command=toggle_arguments)
 
         self.globals_summary_var = tk.StringVar(value="(all defaults)")
-        if self.show_global_options:
-            globals_frame = ttk.Frame(self)
-            globals_frame.pack(side=tk.BOTTOM, fill=tk.X, padx=8, pady=2)
-            ttk.Button(
-                globals_frame,
-                text="Global Options...",
-                command=self.open_global_options,
-            ).pack(side=tk.LEFT, padx=4, pady=2)
-            ttk.Label(
-                globals_frame,
-                textvariable=self.globals_summary_var,
-                foreground="#444",
-                wraplength=600,
-                justify=tk.LEFT,
-            ).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4)
-
         # Now the scrollable fields area fills whatever space is left.
         canvas_host = ttk.Frame(self)
         canvas_host.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
@@ -254,7 +254,6 @@ class CommandForm(ttk.Frame):
             foreground="gray",
             wraplength=300,
         ).grid(row=row, column=2, sticky=tk.W, padx=4, pady=3)
-        self.raw_extra_var.trace_add("write", lambda *a: self.update_preview())
         row += 1
 
         self.fields_frame.columnconfigure(1, weight=1)
@@ -303,10 +302,17 @@ class CommandForm(ttk.Frame):
         if self.on_open_global_options is not None:
             self.on_open_global_options()
 
+    def display_argv(self) -> list[str]:
+        """Build the same invocation shown in all command views."""
+        args = self.get_argv()
+        if self.command_preview is not None and self.spec is not None:
+            return self.command_preview(self.spec.name, args)
+        return PipRunner.redact_argv([*self._preview_prefix, *args])
+
     def update_preview(self) -> None:
-        argv = self.get_argv()
+        argv = self.display_argv()
         runner = PipRunner()
-        shell_str = runner.format_command([*self._preview_prefix, *argv])
+        shell_str = runner.format_command(argv)
         argv_json = json.dumps(argv, indent=None)
 
         self.preview_shell.configure(state=tk.NORMAL)
@@ -343,26 +349,17 @@ class CommandForm(ttk.Frame):
         self.on_run(argv, f"{self.spec.label} (dry run)")
 
     def copy_command(self) -> None:
-        argv = self.get_argv()
+        argv = self.display_argv()
         runner = PipRunner()
-        text = runner.format_command([*self._preview_prefix, *argv])
+        text = runner.format_command(argv)
         self.clipboard_clear()
         self.clipboard_append(text)
 
     def copy_as_python(self) -> None:
         """Generate and copy subprocess.run() Python code for the current command."""
-        argv = self.get_argv()
-        # Use the stored prefix; replace a bare executable name with sys.executable
-        # when the prefix starts with python/pythonX.
-        prefix = list(self._preview_prefix)
-        if prefix and prefix[0].lower().startswith("python"):
-            prefix[0] = "sys.executable"
-        full = [*prefix, *argv]
-        items = ", ".join(f'"{a}"' for a in full)
-        items = items.replace('"sys.executable"', "sys.executable")
+        items = ", ".join(repr(arg) for arg in self.display_argv())
         code_lines = [
             "import subprocess",
-            "import sys",
             "",
             "result = subprocess.run(",
             f"    [{items}],",
