@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "tag": "v0.3.0",
+  "version": "0.3.0",
+  "base_sha": "8547d340b589a6cb7c59911eabba5dd0e113e417",
+  "component": "default",
+  "repository": "matthewdeanmartin/pip_ui",
+  "release_id": null,
+  "tag_sha": "",
+  "changelog": "CHANGELOG.md",
+  "version_files": []
+}

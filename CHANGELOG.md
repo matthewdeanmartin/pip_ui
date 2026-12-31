@@ -4,8 +4,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-31
 ### Added
+- `poetry` tool plugin: add/remove/update dependencies, lock, check, manage virtual environments, build, publish, version bump, and run commands inside the project environment.
+- `pipenv` tool plugin: install/uninstall/upgrade/update/sync/clean packages, generate and verify Pipfile.lock, export requirements.txt, inspect dependency graph, run scripts, audit for vulnerabilities, and manage the project virtualenv.
+- `uv` tool plugin: add/remove dependencies, sync and lock the project, display dependency tree, export lockfile, run commands, create virtual environments, build distributions, publish to an index, manage Python versions, and manage the uv cache.
+- `deptry` tool plugin: scan for missing, unused, transitive, and misplaced dependencies in the project source tree.
 - Restore command results for the same tool, interpreter, working directory and arguments within a session.
 - Python 3.15 support.
 
@@ -14,13 +18,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - README explains how to run from a git clone with only the standard library
 - Requires Python 3.11 or newer; Python 3.10 is no longer supported.
 - On Python 3.15, the `devpi`, `poetry` and `all-tools` extras now install without a compiler.
-
-## [0.3.0] - 2026-05-24
-### Added
-- `poetry` tool plugin: add/remove/update dependencies, lock, check, manage virtual environments, build, publish, version bump, and run commands inside the project environment.
-- `pipenv` tool plugin: install/uninstall/upgrade/update/sync/clean packages, generate and verify Pipfile.lock, export requirements.txt, inspect dependency graph, run scripts, audit for vulnerabilities, and manage the project virtualenv.
-- `uv` tool plugin: add/remove dependencies, sync and lock the project, display dependency tree, export lockfile, run commands, create virtual environments, build distributions, publish to an index, manage Python versions, and manage the uv cache.
-- `deptry` tool plugin: scan for missing, unused, transitive, and misplaced dependencies in the project source tree.
 
 ## [0.2.0] - 2026-05-24
 ### Added
